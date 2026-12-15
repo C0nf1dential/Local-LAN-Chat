@@ -21,3 +21,4 @@ shutdown_event = threading.Event()
 incoming = queue.Queue()
 ui_events = queue.Queue()
 receive_thread = None
+connection_lost = False

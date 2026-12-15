@@ -1,4 +1,3 @@
-import os
 import signal
 import router
 import state
@@ -9,10 +8,8 @@ from json import JSONDecoder
 import handlers
 import utilities
 import threading
-import queue
 import time
 
-ui_thread = None
 receive_thread = None
 server = None
 
@@ -22,15 +19,24 @@ def handle_sigint(sig, frame):
 signal.signal(signal.SIGINT, handle_sigint) #to handle termin
 
 def connect(server_ip, port):
-    global server
+    global server, receive_thread
     try:
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server.connect((server_ip, port))
         state.server = server
+        state.connection_lost = False
         state.connection_ready.set()  # Signal that connection is established
         print(f"Connected to server at {server_ip}:{port}")
+        receive_thread = threading.Thread(target=receive, daemon=True)
+        state.receive_thread = receive_thread
+        receive_thread.start()
+        handlers.connection_succeeded()
     except Exception as e:
-        handlers.show_server_connection_error(str(e))
+        handlers.connection_failed(str(e))
+
+def connect_async(server_ip, port):
+    connection_thread = threading.Thread(target=connect, args=(server_ip, port), daemon=True)
+    connection_thread.start()
 
 
 # incoming queue stored in state
@@ -82,7 +88,7 @@ def receive():
 
 
 def graceful_shutdown():
-    global ui_thread, receive_thread, server
+    global receive_thread, server
     print("Shutting down...")
     state.shutdown_event.set()
     
@@ -100,32 +106,13 @@ def graceful_shutdown():
         pass
     if receive_thread:
         receive_thread.join(timeout=2)
-    if ui_thread:
-        ui_thread.join(timeout=2)
-
-    print("Terminal is safe to close. cya bro")
-    os._exit(0)
+    tui_inputs.close_window()
+    print("Disconnected.")
 
 def main():
-    global ui_thread, receive_thread
-    ui_thread = threading.Thread(target=tui_inputs.start, args=(graceful_shutdown,), daemon=True)
-    ui_thread.start()
-    tui_inputs.uiReady.wait() #wait until ui isready
-    
-    # Prompt for server info (IP and port) before connecting
+    handlers.set_connection_callback(connect_async)
     handlers.prompt_for_server_info()
-
-    while not state.shutdown_event.is_set():
-        datadict = state.incoming.get()
-
-        if datadict is None:
-            print("Disconnected from server.")
-            break
-
-        try:
-            router.route(datadict["type"], datadict["payload"])
-        except (KeyError, TypeError):
-            print("Malformed message from server:", datadict)
+    tui_inputs.start(graceful_shutdown)
 
 
 if __name__ == "__main__":#code that will be run when the file is run

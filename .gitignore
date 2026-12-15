@@ -34,7 +34,7 @@ MANIFEST
 .idea/
 *.swp
 *.swo
-
+FIX_LIST.md
 # OS
 .DS_Store
 Thumbs.db

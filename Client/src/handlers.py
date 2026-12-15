@@ -1,7 +1,12 @@
-import threading
 import state
 import utilities
 import e2ee
+
+connection_callback = None
+
+def set_connection_callback(callback):
+    global connection_callback
+    connection_callback = callback
 
 
 #to server
@@ -15,14 +20,8 @@ def handle_server_ip(ip_address):
 def handle_server_port(port_str):
     try:
         port = int(port_str)
-        import clientmain
-        clientmain.connect(state.server_ip, port)
-        # only prompt for registration if connection was established
-        if state.connection_ready.is_set():#maybe in the future i might make this asynchronous so lets keep the check
-            # start the receive thread now that connection is ready, there, you can now pause your hair loss over this issue omg
-            state.receive_thread = threading.Thread(target=clientmain.receive, daemon=True)
-            state.receive_thread.start()
-            prompt_for_registration()
+        if connection_callback:
+            connection_callback(state.server_ip, port)
     except ValueError: #beautiful error handling from advaith
         show_error("Port must be a valid number")
         handle_server_ip(state.server_ip)
@@ -119,3 +118,10 @@ def show_user_list(users):
 
 def show_error(message):
     state.ui_events.put({"type": "error", "payload": {"message": message}})
+
+def connection_succeeded():
+    prompt_for_registration()
+
+def connection_failed(error_message):
+    show_error("Failed to connect to server: " + error_message)
+    prompt_for_server_info()

@@ -3,6 +3,7 @@ import threading
 import state
 import utilities
 import handlers
+import router
 
 root = None
 entry = None
@@ -33,8 +34,29 @@ def start(shutdown_function):
     root.protocol("WM_DELETE_WINDOW", shutdown_callback)
     
     uiReady.set()
+    root.after(40, process_incoming)
     root.after(100, process_ui_events)
     root.mainloop()
+
+def process_incoming():
+    count = 0
+    while count < 25 and not state.incoming.empty():
+        message = state.incoming.get()
+        if message is None:
+            if not state.connection_lost:
+                state.connection_lost = True
+                state.ui_events.put({"type": "connection_lost", "payload": {}})
+            break
+        try:
+            router.route(message["type"], message["payload"])
+        except (KeyError, TypeError):
+            print("Malformed message from server:", message)
+        count = count + 1
+    root.after(40, process_incoming)
+
+def close_window():
+    if root:
+        root.destroy()
 
 def on_enter(event): #event based callback system because i got fed up with dealing with these blocking functions
     global pending_input_callback
@@ -122,6 +144,9 @@ def process_ui_events():
             DisplayChat("Chat ended. You will now see the user list.")
         elif event_type == "error":
             ShowError(payload.get("message", ""))
+        elif event_type == "connection_lost":
+            set_enabled(False)
+            ShowError("Disconnected from server.")
     root.after(100, process_ui_events)
 
 showingList = False
