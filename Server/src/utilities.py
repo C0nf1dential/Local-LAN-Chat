@@ -8,11 +8,14 @@ socket_locks_lock = threading.Lock()
 
 def get_socket_from_user(target):
     if isinstance(target, str):
-        with state.users_lock:
+        state.users_lock.acquire()
+        try:
             info = state.users.get(target)
             if not info:
                 return None
             return info.get('socket')
+        finally:
+            state.users_lock.release()
     return target
 
 def send(target, msg_type, payload):
@@ -39,8 +42,11 @@ def send_error(target, error_code, details=None):
 
 
 def get_user_by_socket(client):
-    with state.users_lock:
+    state.users_lock.acquire()
+    try:
         for username, info in state.users.items():
             if info.get('socket') == client:
                 return username, info.copy()
+    finally:
+        state.users_lock.release()
     return None, None

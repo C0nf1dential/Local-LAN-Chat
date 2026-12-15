@@ -10,6 +10,7 @@ prompt_label = None
 pending_input_callback = None
 input_action = None
 shutdown_callback = None
+requested_entry_state = "disabled"
 
 
 def start(shutdown_function):
@@ -86,22 +87,27 @@ def handle_input_action(text):
         handlers.handle_server_ip(text)
     elif action == "server_port":
         handlers.handle_server_port(text)
-    elif action == "registration":
-        handlers.submit_registration(text)
+    elif action == "pin":
+        handlers.load_or_create_keys(text)
+    elif action == "display_name":
+        handlers.register_display_name(text)
     elif action == "chat_response":
-        handlers._handle_chat_request_response(username, text)
+        handlers.respond_to_chat_request(username, text)
     elif action == "user_selection":
         handle_username_selection(text)
 
 
 def set_enabled(enabled):
-    global root, prompt_label
+    global root, prompt_label, requested_entry_state
     if enabled:
-        state = "normal"
+        requested_entry_state = "normal"
     else:
-        state = "disabled"#enables/disables
+        requested_entry_state = "disabled"#enables/disables
         prompt_label.config(text="") #changes label based on context ts tuff
-    root.after(0, lambda: entry.config(state=state)) #passing tis to tkinter loop which is in a seperate thread so we use root.after
+    root.after(0, apply_entry_state)
+
+def apply_entry_state():
+    entry.config(state=requested_entry_state)
 
 def request_input(callback, prompt=""):
     global pending_input_callback, prompt_label
@@ -135,6 +141,9 @@ def process_ui_events():
             DisplayChat("Chat started with " + str(payload.get("with")) + ". Type messages to send.")
         elif event_type == "chat_message" or event_type == "chat_message_local":
             DisplayChat(str(payload.get("message", "")))
+        elif event_type == "history_loaded":
+            for history_message in payload.get("messages", []):
+                DisplayChat(str(history_message.get("message", "")))
         elif event_type == "chat_ended":
             showingList = False
             pending_input_callback = None
@@ -158,7 +167,7 @@ def ShowUsersList(userlist):
         else:
             print("\nAvailable users to chat with:")
             for user in userlist:
-                print(f"    -{user}")
+                print("    -" + user.get("display_name", "") + " [" + user.get("user_id", "")[:12] + "]")
         userLcached = userlist
         global input_action
         input_action = {"action": "user_selection"}
@@ -167,23 +176,26 @@ def ShowUsersList(userlist):
 
     else: #list is already printed
         if userlist != userLcached:
-            added, removed = utilities.compareLists(userLcached, userlist)
-            if added:
-                print("[+]", added, "ready to chat")
-            if removed:
-                print("[-]", removed, "no longer available to chat")
+            print("[User list updated]")
             userLcached = userlist
 
 def handle_username_selection(username):
     global showingList
     showingList = False
     # Validate that the selected username exists in the cached list
-    if username not in userLcached:
+    available = False
+    selected_user_id = None
+    for user in userLcached:
+        if username == user.get("user_id") or username == user.get("display_name"):
+            available = True
+            selected_user_id = user.get("user_id")
+            break
+    if not available:
         print(f"[ERROR] User '{username}' is not available in the list")
         request_input(handle_username_selection, "Select user: ")
         return
     
-    handlers.initiate_chat(username)
+        handlers.initiate_chat(selected_user_id)
 
 def ShowError(message):
     print(f"[ERROR] {message}")

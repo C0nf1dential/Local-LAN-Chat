@@ -1,147 +1,199 @@
+import base64
+import hashlib
+import time
+
 import state
 import utilities
-import time
 
 
 def handle_register(client, message):
-    u = message.get('username')
-    if not u:
-        utilities.send_error(client, 'invalid_request', 'missing username')
+    user_id = message.get("user_id")
+    public_key_text = message.get("identity_pub")
+    display_name = message.get("display_name")
+    if not user_id or not public_key_text or not display_name:
+        utilities.send_error(client, "invalid_request", "missing registration information")
+        return
+    try:
+        public_key = base64.b64decode(public_key_text.encode("ascii"))
+    except Exception:
+        utilities.send_error(client, "invalid_request", "invalid public key")
+        return
+    calculated_id = hashlib.sha256(public_key).hexdigest()
+    # do not trust a client supplied fingerprint without checking it
+    if len(public_key) != 32 or calculated_id != user_id:
+        utilities.send_error(client, "invalid_identity", "fingerprint does not match public key")
         return
 
-    with state.users_lock:
-        if u in state.users:
+    state.users_lock.acquire()
+    try:
+        existing = state.users.get(user_id)
+        if existing and existing.get("socket") != client:
             username_taken = True
         else:
             username_taken = False
-            state.users[u] = {"socket": client, "state": "IDLE", "chat_with": None}
+            state.users[user_id] = {
+                "socket": client,
+                "state": "IDLE",
+                "chat_with": None,
+                "identity_pub": public_key_text,
+                "display_name": display_name
+            }
+    finally:
+        state.users_lock.release()
     if username_taken:
-        utilities.send(client, 'register_result', {"message": "Username_Taken"})
+        utilities.send_error(client, "identity_in_use")
         return
-    # send register result then broadcast to all idle users
-    if not utilities.send(client, 'register_result', {"message": "ok"}):
-        with state.users_lock:
-            if u in state.users and state.users[u]['socket'] == client:
-                del state.users[u]
-        return
-    broadcast_user_list()
+    sent = utilities.send(client, "register_result", {"message": "ok", "user_id": user_id})
+    if sent:
+        broadcast_user_list()
 
-def handle_chat(from_username, to, payload):
-    with state.users_lock:
-        from_info = state.users.get(from_username)
-        to_info = state.users.get(to)
-        if not from_info or not to_info or from_info['state'] != 'CHATTING' or from_info['chat_with'] != to:
-            return
-        target_socket = to_info['socket']
-    utilities.send(target_socket, 'chat', payload)
 
-# handles chat end from one user, notifies both and returns to idle
-def handle_chat_end(client, from_username):
-    with state.users_lock:
-        from_info = state.users.get(from_username)
+def handle_chat(from_user, to_user, payload):
+    state.users_lock.acquire()
+    try:
+        from_info = state.users.get(from_user)
+        to_info = state.users.get(to_user)
+        if not from_info or not to_info or from_info["state"] != "CHATTING" or from_info["chat_with"] != to_user:
+            target_socket = None
+        else:
+            target_socket = to_info["socket"]
+    finally:
+        state.users_lock.release()
+    if target_socket:
+        msg_type = "chat"
+        msg_payload = payload
+        if "type" in payload and "payload" in payload:
+            msg_type = payload["type"]
+            msg_payload = payload["payload"]
+        utilities.send(target_socket, msg_type, msg_payload)
+
+
+def handle_chat_end(from_user):
+    state.users_lock.acquire()
+    try:
+        from_info = state.users.get(from_user)
         if not from_info:
             return
-        partner = from_info.get('chat_with')
-        if not partner or partner not in state.users:
+        partner = from_info.get("chat_with")
+        partner_info = state.users.get(partner)
+        if not partner_info:
             return
-        partner_info = state.users[partner]
-        from_info['state'] = 'IDLE'
-        from_info['chat_with'] = None
-        partner_info['state'] = 'IDLE'
-        partner_info['chat_with'] = None
-    
-    # notify both and broadcast
-    utilities.send(from_username, 'chat_ended', {"message": "Chat ended"})
-    utilities.send(partner, 'chat_ended', {"message": "Chat ended"})
+        from_socket = from_info["socket"]
+        partner_socket = partner_info["socket"]
+        from_info["state"] = "IDLE"
+        from_info["chat_with"] = None
+        partner_info["state"] = "IDLE"
+        partner_info["chat_with"] = None
+    finally:
+        state.users_lock.release()
+    utilities.send(from_socket, "chat_ended", {"message": "Chat ended"})
+    utilities.send(partner_socket, "chat_ended", {"message": "Chat ended"})
     broadcast_user_list()
 
+
 def broadcast_user_list():
-    time.sleep(0.05) # slight delay to ensure state is updated before broadcasting
-    # only send idle users to idle users
-    idle_users = []
+    time.sleep(0.05)
+    user_list = []
     target_sockets = []
-
-    with state.users_lock:
-        for username, info in state.users.items():
-            if info['state'] == "IDLE":
-                idle_users.append(username)
-                sock = info.get('socket')
-                if sock:
-                    target_sockets.append(sock)
-
-    payload = {'users': idle_users}
+    state.users_lock.acquire()
+    try:
+        # copy the visible users before releasing the shared state lock
+        for user_id, info in state.users.items():
+            if info["state"] == "IDLE":
+                user_data = {
+                    "user_id": user_id,
+                    "identity_pub": info["identity_pub"],
+                    "display_name": info["display_name"]
+                }
+                user_list.append(user_data)
+                target_sockets.append(info["socket"])
+    finally:
+        state.users_lock.release()
+    payload = {"users": user_list}
     for sock in target_sockets:
-        utilities.send(sock, 'user_list', payload)
+        utilities.send(sock, "user_list", payload)
 
 
-def handle_chatrequest(client, from_username, payload):
-    target_user = payload.get("target")
-    
-    # reject self-requests
-    if from_username == target_user:
-        utilities.send(client, 'chatrequest_result', {"message": "declined", "from": target_user, "reason": "Cannot chat with yourself"})
+def handle_chatrequest(from_user, payload):
+    to_user = payload.get("target")
+    if from_user == to_user:
+        utilities.send(from_user, "chatrequest_result", {"message": "declined", "reason": "Cannot chat with yourself"})
         return
-    
-    # check and reserve the target while holding the state lock
-    with state.users_lock:
-        target_info = state.users.get(target_user)
-        from_info = state.users.get(from_username)
-        target_available = target_info is not None and target_info['state'] == "IDLE"
-        if target_available and target_user not in state.pending_requests and from_info and from_info['state'] == 'IDLE':
-            state.pending_requests[target_user] = from_username
+    state.users_lock.acquire()
+    try:
+        from_info = state.users.get(from_user)
+        to_info = state.users.get(to_user)
+        if not to_info:
+            reason = "User not found"
+            target_socket = None
+        elif to_info["state"] != "IDLE" or to_user in state.pending_requests:
+            reason = "User is busy"
+            target_socket = None
+        elif not from_info or from_info["state"] != "IDLE":
+            reason = "You are busy"
+            target_socket = None
         else:
-            target_available = False
-    if target_info is None:
-        utilities.send(client, 'chatrequest_result', {"message": "declined", "from": target_user, "reason": "User not found"})
-        return
-    if not target_available:
-        utilities.send(client, 'chatrequest_result', {"message": "declined", "from": target_user, "reason": "User is busy"})
-        return
-    
-    # forward request to target
-    utilities.send(target_user, 'chatrequest', {"from": from_username})
+            reason = None
+            target_socket = to_info["socket"]
+            state.pending_requests[to_user] = from_user
+    finally:
+        state.users_lock.release()
+    if reason:
+        utilities.send(from_user, "chatrequest_result", {"message": "declined", "from": to_user, "reason": reason})
+    else:
+        sent = utilities.send(target_socket, "chatrequest", {"from": from_user})
+        if not sent:
+            state.users_lock.acquire()
+            try:
+                if state.pending_requests.get(to_user) == from_user:
+                    del state.pending_requests[to_user]
+            finally:
+                state.users_lock.release()
 
 
-def handle_chatrequest_result(client, from_username, payload):
+def handle_chatrequest_result(responder, payload):
     message = payload.get("message")
-    to_user = payload.get("to")
-    # check if to_user is still connected
-    if message == "accepted":
-        with state.users_lock:
-            if from_username not in state.users or to_user not in state.users:
-                return
-            if state.pending_requests.get(from_username) != to_user:
-                return
-            if state.users[from_username]['state'] != "IDLE" or state.users[to_user]['state'] != "IDLE":
-                return
-            del state.pending_requests[from_username]
-            state.users[from_username]['state'] = "CHATTING"
-            state.users[from_username]['chat_with'] = to_user
-            state.users[to_user]['state'] = "CHATTING"
-            state.users[to_user]['chat_with'] = from_username
-        
-        # notify both that chat has started
-        sent_result = utilities.send(to_user, 'chatrequest_result', {"message": "accepted", "from": from_username})
-        sent_target = utilities.send(to_user, 'chat_started', {"with": from_username})
-        sent_requester = utilities.send(from_username, 'chat_started', {"with": to_user})
-        if not sent_result or not sent_target or not sent_requester:
-            with state.users_lock:
-                if from_username in state.users and state.users[from_username]['chat_with'] == to_user:
-                    state.users[from_username]['state'] = 'IDLE'
-                    state.users[from_username]['chat_with'] = None
-                if to_user in state.users and state.users[to_user]['chat_with'] == from_username:
-                    state.users[to_user]['state'] = 'IDLE'
-                    state.users[to_user]['chat_with'] = None
-            utilities.send(from_username, 'chat_ended', {"message": "Chat setup failed"})
-            utilities.send(to_user, 'chat_ended', {"message": "Chat setup failed"})
-            broadcast_user_list()
-        
-    elif message == "declined":
-        with state.users_lock:
-            if to_user not in state.users or state.pending_requests.get(from_username) != to_user:
-                return
-            del state.pending_requests[from_username]
-        # forward decline to initiator
-        utilities.send(to_user, 'chatrequest_result',
-                      {"message": "declined", "from": from_username})
+    initiator = payload.get("to")
+    state.users_lock.acquire()
+    try:
+        pending = state.pending_requests.get(responder)
+        initiator_info = state.users.get(initiator)
+        responder_info = state.users.get(responder)
+        if pending != initiator or not initiator_info or not responder_info:
+            return
+        if message == "accepted":
+            del state.pending_requests[responder]
+            initiator_info["state"] = "CHATTING"
+            initiator_info["chat_with"] = responder
+            responder_info["state"] = "CHATTING"
+            responder_info["chat_with"] = initiator
+            initiator_socket = initiator_info["socket"]
+            responder_socket = responder_info["socket"]
+        elif message == "declined":
+            del state.pending_requests[responder]
+            initiator_socket = initiator_info["socket"]
+            responder_socket = None
+        else:
+            return
+    finally:
+        state.users_lock.release()
+    if message == "declined":
+        utilities.send(initiator_socket, "chatrequest_result", {"message": "declined", "from": responder})
+        broadcast_user_list()
+        return
+    first = utilities.send(responder_socket, "chat_started", {"with": initiator})
+    second = utilities.send(initiator_socket, "chat_started", {"with": responder})
+    if not first or not second:
+        state.users_lock.acquire()
+        try:
+            if initiator in state.users and state.users[initiator]["chat_with"] == responder:
+                state.users[initiator]["state"] = "IDLE"
+                state.users[initiator]["chat_with"] = None
+            if responder in state.users and state.users[responder]["chat_with"] == initiator:
+                state.users[responder]["state"] = "IDLE"
+                state.users[responder]["chat_with"] = None
+        finally:
+            state.users_lock.release()
+        utilities.send(initiator_socket, "chat_ended", {"message": "Chat setup failed"})
+        utilities.send(responder_socket, "chat_ended", {"message": "Chat setup failed"})
         broadcast_user_list()

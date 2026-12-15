@@ -13,20 +13,23 @@ def route(client, msg_type, payload):
 
     userstate = info["state"]
     if userstate == "CHATTING":
-        if msg_type == "chat":
+        if msg_type == "chat" or msg_type == "key_exchange":
             to = info["chat_with"]
-            handlers.handle_chat(username, to, payload)
+            if msg_type == "chat":
+                handlers.handle_chat(username, to, payload)
+            else:
+                handlers.handle_chat(username, to, {"type": msg_type, "payload": payload})
             return
         
         if msg_type == "chat_end":
-            handlers.handle_chat_end(client, username)
+            handlers.handle_chat_end(username)
             return
         
     if userstate == "IDLE":
         if msg_type == "chatrequest":
-            handlers.handle_chatrequest(client, username, payload)
+            handlers.handle_chatrequest(username, payload)
             return
         
         if msg_type == "chatrequest_result":
-            handlers.handle_chatrequest_result(client, username, payload)
+            handlers.handle_chatrequest_result(username, payload)
             return

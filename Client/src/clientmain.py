@@ -28,7 +28,6 @@ def connect(server_ip, port):
         state.connection_ready.set()  # Signal that connection is established
         print(f"Connected to server at {server_ip}:{port}")
         receive_thread = threading.Thread(target=receive, daemon=True)
-        state.receive_thread = receive_thread
         receive_thread.start()
         handlers.connection_succeeded()
     except Exception as e:

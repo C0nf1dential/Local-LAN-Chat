@@ -4,7 +4,7 @@ import state
 def send(msg_type, payload):
     data = json.dumps({'type': msg_type, 'payload': payload})
     try:
-        state.server.send(data.encode())
+        state.server.sendall(data.encode())
     except:
         pass
 
