@@ -2,33 +2,41 @@ import utilities
 import state
 import json
 import router
+from json import JSONDecoder
 
 
 def _cleanup_client(client):
     import handlers
-    username, info = utilities.get_user_by_socket(client)
-    if username and info:
-        # notify chat partner if any
-        chat_with = info.get('chat_with')
-        if chat_with and chat_with in state.users:
-            try:
-                # set partner back to idle
+    partner_socket = None
+    with state.users_lock:
+        username = None
+        info = None
+        for current_name, current_info in state.users.items():
+            if current_info.get('socket') == client:
+                username = current_name
+                info = current_info
+                break
+        if username and info:
+            chat_with = info.get('chat_with')
+            if chat_with in state.users:
                 partner_info = state.users[chat_with]
                 partner_info['state'] = 'IDLE'
                 partner_info['chat_with'] = None
-                # tell partner and broadcast
-                utilities.send(state.users[chat_with]['socket'], 'chat_ended', {'message': 'Partner disconnected'})
-                handlers.broadcast_user_list()
-            except:
-                pass
-
-        try:
+                partner_socket = partner_info.get('socket')
+            if username in state.pending_requests:
+                del state.pending_requests[username]
+            for target, requester in list(state.pending_requests.items()):
+                if requester == username:
+                    del state.pending_requests[target]
             del state.users[username]
-        except KeyError: #for fun
-            pass
+    if partner_socket:
+        utilities.send(partner_socket, 'chat_ended', {'message': 'Partner disconnected'})
+        handlers.broadcast_user_list()
 
 
 def handle_client(client):
+    decoder = JSONDecoder()
+    buffer = ""
     while True:
         try:
             raw = client.recv(4096)
@@ -46,28 +54,27 @@ def handle_client(client):
 
             try:
                 if isinstance(raw, bytes):
-                    message = raw.decode('utf-8')
+                    buffer = buffer + raw.decode('utf-8')
                 else:
                     message = str(raw)
             except Exception:
                 # cant decode, skip
                 continue
 
-            # parse json
-            try:
-                data = json.loads(message)
-            except json.JSONDecodeError:
-                continue
-
-            msg_type = data.get('type')
-            payload = data.get('payload', {})
-            if not msg_type:
-                continue
-
-            try:
-                router.route(client, msg_type, payload)
-            except:
-                continue
+            while buffer:
+                try:
+                    data, end_index = decoder.raw_decode(buffer)
+                    buffer = buffer[end_index:].lstrip()
+                except json.JSONDecodeError:
+                    break
+                msg_type = data.get('type')
+                payload = data.get('payload', {})
+                if not msg_type:
+                    continue
+                try:
+                    router.route(client, msg_type, payload)
+                except:
+                    continue
 
         except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, OSError):
             _cleanup_client(client)

@@ -1,24 +1,35 @@
 import state
 import json
+import threading
+
+socket_locks = {}
+socket_locks_lock = threading.Lock()
 
 
 def get_socket_from_user(target):
     if isinstance(target, str):
-        info = state.users.get(target)
-        if not info:
-            return None
-        return info.get('socket')
+        with state.users_lock:
+            info = state.users.get(target)
+            if not info:
+                return None
+            return info.get('socket')
     return target
 
 def send(target, msg_type, payload):
     sock = get_socket_from_user(target)
     if not sock:
-        return
+        return False
     data = json.dumps({'type': msg_type, 'payload': payload})
     try:
-        sock.send(data.encode())
+        with socket_locks_lock:
+            if sock not in socket_locks:
+                socket_locks[sock] = threading.Lock()
+            send_lock = socket_locks[sock]
+        with send_lock:
+            sock.sendall(data.encode())
+        return True
     except:
-        pass
+        return False
 
 def send_error(target, error_code, details=None):
     payload = {"error": error_code}
@@ -28,7 +39,8 @@ def send_error(target, error_code, details=None):
 
 
 def get_user_by_socket(client):
-    for username, info in state.users.items():
-        if info.get('socket') == client:
-            return username, info
+    with state.users_lock:
+        for username, info in state.users.items():
+            if info.get('socket') == client:
+                return username, info.copy()
     return None, None

@@ -26,11 +26,6 @@ def handle_server_port(port_str):
         show_error("Port must be a valid number")
         handle_server_ip(state.server_ip)
 
-def show_server_connection_error(error_msg):
-    show_error(f"Failed to connect to server: {error_msg}")
-    prompt_for_server_info()
-
-
 def prompt_for_registration():
     if state.current_state != state.ClientState.REGISTERING:
         return
@@ -81,11 +76,6 @@ def _handle_chat_request_response(from_user, response):
         state.ui_events.put({"type": "user_list_refresh", "payload": {}})
 
 
-def handle_chat_accepted(partner):
-    state.current_state = state.ClientState.CHATTING
-    state.chat_partner = partner
-    state.ui_events.put({"type": "chat_started", "payload": {"with": partner}})
-
 def handle_chat_request_result(payload):
     message = payload.get("message")
     requester = payload.get("from")
@@ -104,17 +94,9 @@ def handle_chat_request_result(payload):
 
 #from server
 
-def display_chat_message(payload):
-    message = e2ee.decrypt(payload["message"])
-    state.ui_events.put({"type": "chat_message", "payload": {"message": message}})
-
-
 def show_registration_error(error_msg="Username already taken"):
     show_error(error_msg)
     prompt_for_registration()
-
-def show_user_list(users):
-    state.ui_events.put({"type": "user_list", "payload": {"users": users}})
 
 def show_error(message):
     state.ui_events.put({"type": "error", "payload": {"message": message}})

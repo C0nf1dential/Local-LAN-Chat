@@ -1,5 +1,4 @@
 import tkinter as tk
-import threading
 import state
 import utilities
 import handlers
@@ -8,7 +7,6 @@ import router
 root = None
 entry = None
 prompt_label = None
-uiReady = threading.Event()
 pending_input_callback = None
 input_action = None
 shutdown_callback = None
@@ -33,7 +31,6 @@ def start(shutdown_function):
 
     root.protocol("WM_DELETE_WINDOW", shutdown_callback)
     
-    uiReady.set()
     root.after(40, process_incoming)
     root.after(100, process_ui_events)
     root.mainloop()
