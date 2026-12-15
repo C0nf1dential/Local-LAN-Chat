@@ -1,5 +1,4 @@
 import tkinter as tk
-import clientmain
 import threading
 import state
 import utilities
@@ -10,10 +9,14 @@ entry = None
 prompt_label = None
 uiReady = threading.Event()
 pending_input_callback = None
+input_action = None
+shutdown_callback = None
 
 
-def start():
+def start(shutdown_function):
     global root, entry, prompt_label
+    global shutdown_callback
+    shutdown_callback = shutdown_function
 
     root = tk.Tk()
     root.title("LAN Chat Input")
@@ -27,9 +30,10 @@ def start():
     entry.focus()#enter data right away
     entry.bind("<Return>", on_enter)
 
-    root.protocol("WM_DELETE_WINDOW", clientmain.graceful_shutdown)# when window is closed run graceful shutdown
+    root.protocol("WM_DELETE_WINDOW", shutdown_callback)
     
     uiReady.set()
+    root.after(100, process_ui_events)
     root.mainloop()
 
 def on_enter(event): #event based callback system because i got fed up with dealing with these blocking functions
@@ -51,6 +55,24 @@ def on_enter(event): #event based callback system because i got fed up with deal
             pending_input_callback = None
             set_enabled(False) #turns textbox off once done, but keeps on for chat
         callback(text) #!!!!!!!!!!!! crazy system dawg
+    elif input_action:
+        handle_input_action(text)
+
+def handle_input_action(text):
+    global input_action
+    action = input_action.get("action")
+    username = input_action.get("username")
+    input_action = None
+    if action == "server_ip":
+        handlers.handle_server_ip(text)
+    elif action == "server_port":
+        handlers.handle_server_port(text)
+    elif action == "registration":
+        handlers.submit_registration(text)
+    elif action == "chat_response":
+        handlers._handle_chat_request_response(username, text)
+    elif action == "user_selection":
+        handle_username_selection(text)
 
 
 def set_enabled(enabled):
@@ -68,6 +90,40 @@ def request_input(callback, prompt=""):
     prompt_label.config(text=prompt)
     set_enabled(True)
 
+def process_ui_events():
+    global input_action, showingList, pending_input_callback
+    while not state.ui_events.empty():
+        event = state.ui_events.get()
+        event_type = event.get("type")
+        payload = event.get("payload", {})
+        if event_type == "input_prompt":
+            input_action = {"action": payload.get("action"), "username": payload.get("username")}
+            prompt_label.config(text=payload.get("prompt", ""))
+            set_enabled(True)
+        elif event_type == "registration_result":
+            if payload.get("message") == "ok":
+                print("Registration successful! Welcome, " + str(payload.get("username")))
+            else:
+                ShowError("Username already taken. try another.")
+                handlers.prompt_for_registration()
+        elif event_type == "user_list":
+            ShowUsersList(payload.get("users", []))
+        elif event_type == "user_list_refresh":
+            showingList = False
+            ShowUsersList(userLcached)
+        elif event_type == "chat_started":
+            start_chat(payload.get("with"))
+            DisplayChat("Chat started with " + str(payload.get("with")) + ". Type messages to send.")
+        elif event_type == "chat_message" or event_type == "chat_message_local":
+            DisplayChat(str(payload.get("message", "")))
+        elif event_type == "chat_ended":
+            showingList = False
+            pending_input_callback = None
+            DisplayChat("Chat ended. You will now see the user list.")
+        elif event_type == "error":
+            ShowError(payload.get("message", ""))
+    root.after(100, process_ui_events)
+
 showingList = False
 userLcached = []
 def ShowUsersList(userlist):
@@ -82,7 +138,10 @@ def ShowUsersList(userlist):
             for user in userlist:
                 print(f"    -{user}")
         userLcached = userlist
-        request_input(handle_username_selection, "Select user: ") #passing func through arg as callback for sequence of actions
+        global input_action
+        input_action = {"action": "user_selection"}
+        prompt_label.config(text="Select user: ")
+        set_enabled(True)
 
     else: #list is already printed
         if userlist != userLcached:
@@ -110,9 +169,12 @@ def ShowError(message):
 def start_chat(chat_partner):
     global prompt_label, showingList, pending_input_callback
     showingList = False  # Exit user selection mode
-    pending_input_callback = lambda msg: handlers.send_chat_message(msg) #storing the function inside a variable is crazy, this is peak
+    pending_input_callback = send_chat_text
     prompt_label.config(text=f"Chat with {chat_partner}:")
     set_enabled(True)
 
 def DisplayChat(message):
     print(f"[MSG] {message}")
+
+def send_chat_text(message):
+    handlers.send_chat_message(message)

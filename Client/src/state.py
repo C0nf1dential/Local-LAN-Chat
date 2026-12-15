@@ -10,6 +10,7 @@ class ClientState(Enum):
 current_state = ClientState.REGISTERING
 pendingUsername = None
 server_ip = None
+server = None
 registration_event = threading.Event()
 connection_ready = threading.Event()
 registration_result = None
@@ -18,4 +19,5 @@ current_user = None
 chat_partner = None
 shutdown_event = threading.Event()
 incoming = queue.Queue()
+ui_events = queue.Queue()
 receive_thread = None

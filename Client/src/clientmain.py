@@ -26,6 +26,7 @@ def connect(server_ip, port):
     try:
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server.connect((server_ip, port))
+        state.server = server
         state.connection_ready.set()  # Signal that connection is established
         print(f"Connected to server at {server_ip}:{port}")
     except Exception as e:
@@ -39,7 +40,7 @@ def receive():
     i have been losing messages between packets 
     so i use a buffer to store the data and decode it progressively
     also im too lazy to refactor server side to add \n after each line
-    AI helped me here but i learnt every part of it'''
+    i learnt every part of it'''
     global server
     state.connection_ready.wait()
     decoder = JSONDecoder()
@@ -107,7 +108,7 @@ def graceful_shutdown():
 
 def main():
     global ui_thread, receive_thread
-    ui_thread = threading.Thread(target=tui_inputs.start, daemon=True)
+    ui_thread = threading.Thread(target=tui_inputs.start, args=(graceful_shutdown,), daemon=True)
     ui_thread.start()
     tui_inputs.uiReady.wait() #wait until ui isready
     

@@ -1,10 +1,10 @@
 import json
-import clientmain
+import state
 
 def send(msg_type, payload):
     data = json.dumps({'type': msg_type, 'payload': payload})
     try:
-        clientmain.server.send(data.encode())
+        state.server.send(data.encode())
     except:
         pass
 
