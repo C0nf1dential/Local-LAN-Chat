@@ -364,20 +364,30 @@ def process_ui_events():
             if not main_window_ready:
                 finish_setup()
         elif event_type == "chat_started":
+            status_label.config(text="chatting")
             peer_label.config(text=str(payload.get("with", "chat")))
             set_chat_controls(True)
             append_chat("secure chat ready", "status")
         elif event_type == "history_loaded":
             clear_chat()
             for message in payload.get("messages", []):
-                append_chat(message.get("message", ""), "history")
+                if message.get("sender_id") == state.user_id:
+                    append_chat(message.get("message", ""), "sent")
+                else:
+                    label = get_contact_label(message.get("sender_id"))
+                    append_chat(message.get("message", ""), "received", label)
         elif event_type == "chat_message":
-            append_chat(payload.get("message", ""), "received")
+            append_chat(payload.get("message", ""), "received", get_contact_label(state.chat_partner))
         elif event_type == "chat_message_local":
             append_chat(payload.get("message", ""), "sent")
+        elif event_type == "chat_status":
+            if payload.get("request_finished"):
+                status_label.config(text="online")
+            append_chat(payload.get("message", ""), "status")
         elif event_type == "chat_request":
             ask_chat_request(payload)
         elif event_type == "chat_ended":
+            status_label.config(text="online")
             set_chat_controls(False)
             peer_label.config(text="Select a contact")
             append_chat(payload.get("message", "Chat ended"), "status")
@@ -493,7 +503,12 @@ def scroll_chat_cards(event):
     chat_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
 
-def append_chat(message, kind):
+def get_contact_label(peer_id):
+    contact = state.contacts.get(peer_id, {})
+    return contact.get("label") or peer_id or "peer"
+
+
+def append_chat(message, kind, label=None):
     if kind == "sent":
         card_background = "#2f60d8"
         text_color = "#ffffff"
@@ -503,7 +518,7 @@ def append_chat(message, kind):
         card_background = "#292929"
         text_color = "#fafafa"
         card_anchor = "w"
-        prefix = "peer"
+        prefix = label or "peer"
     elif kind == "history":
         card_background = "#292929"
         text_color = "#fafafa"

@@ -149,6 +149,9 @@ def handle_chatrequest(from_user, payload):
                     del state.pending_requests[to_user]
             finally:
                 state.users_lock.release()
+            utilities.send(from_user, "chatrequest_result", {
+                "message": "declined", "from": to_user, "reason": "User is offline"
+            })
 
 
 def handle_chatrequest_result(responder, payload):

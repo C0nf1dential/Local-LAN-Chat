@@ -8,6 +8,8 @@ from json import JSONDecoder
 def _cleanup_client(client):
     import handlers
     partner_socket = None
+    requester_socket = None
+    username = None
     state.users_lock.acquire()
     try:
         username = None
@@ -25,6 +27,9 @@ def _cleanup_client(client):
                 partner_info['chat_with'] = None
                 partner_socket = partner_info.get('socket')
             if username in state.pending_requests:
+                requester = state.pending_requests[username]
+                if requester in state.users:
+                    requester_socket = state.users[requester].get('socket')
                 del state.pending_requests[username]
             targets_to_remove = []
             for target, requester in state.pending_requests.items():
@@ -37,6 +42,11 @@ def _cleanup_client(client):
         state.users_lock.release()
     if partner_socket:
         utilities.send(partner_socket, 'chat_ended', {'message': 'Partner disconnected'})
+    if requester_socket:
+        utilities.send(requester_socket, 'chatrequest_result', {
+            'message': 'declined', 'from': username, 'reason': 'User is offline'
+        })
+    if username:
         handlers.broadcast_user_list()
 
 

@@ -90,7 +90,7 @@ def send_chat_message(message):
     }
     utilities.send("chat", payload)
     history_db.save_message(state.database, state.storage_key, session["peer_id"], state.user_id, session["peer_id"], message)
-    state.ui_events.put({"type": "chat_message_local", "payload": {"message": "You: " + message}})
+    state.ui_events.put({"type": "chat_message_local", "payload": {"message": message}})
 
 
 def end_chat():
@@ -117,9 +117,16 @@ def respond_to_chat_request(from_user, response):
 def handle_chat_request_result(payload):
     message = payload.get("message")
     if message == "accepted":
-        state.ui_events.put({"type": "chat_message_local", "payload": {"message": "Chat request accepted."}})
+        state.ui_events.put({"type": "chat_status", "payload": {"message": "Chat request accepted."}})
     elif message == "declined":
-        state.ui_events.put({"type": "chat_message_local", "payload": {"message": "Chat request declined."}})
+        reason = payload.get("reason")
+        if reason == "User not found" or reason == "User is offline":
+            status = "User is offline."
+        elif reason:
+            status = "Chat request failed: " + reason
+        else:
+            status = "Chat request declined."
+        state.ui_events.put({"type": "chat_status", "payload": {"message": status, "request_finished": True}})
         state.ui_events.put({"type": "user_list_refresh", "payload": {}})
 
 
