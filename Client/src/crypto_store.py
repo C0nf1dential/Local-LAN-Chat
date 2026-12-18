@@ -12,6 +12,9 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 
 def key_file_path():
+    custom_path = os.environ.get("LAN_CHAT_KEY_FILE")
+    if custom_path:
+        return Path(custom_path)
     return Path.home() / ".lan_chat" / "keys.json"
 
 

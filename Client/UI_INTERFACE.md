@@ -1,16 +1,16 @@
 # Client UI Interface Guide
 
-This guide describes how a replacement Tkinter UI can connect to the current client logic. The UI should display information and collect user actions. It should not perform networking, key handling, encryption, or database queries directly.
+This guide describes how the Tkinter UI connects to the current client logic. The UI displays information and collects user actions. It does not perform networking, key handling, encryption, or database queries directly.
 
 ## Main flow
 
-1. `clientmain.main()` registers `connect_async` as the connection callback, asks `handlers` for the first prompt, and starts `tui_inputs.start()` on Tk's main thread.
-2. The current adapter displays prompts through `state.ui_events`. The first prompts are server IP and port. After connecting, the client asks for the key-file PIN, loads or creates local keys and MySQL tables, then asks for a public display name and registers.
+1. `clientmain.main()` registers `connect_async` as the connection callback and starts `tui_inputs.start()` on Tk's main thread.
+2. The current UI shows popups in this order: PIN, server IP, server port, and public display name. After connecting, the client loads or creates local keys and MySQL tables, then registers.
 3. `clientmain.receive()` reads server data on a worker thread and puts decoded messages into `state.incoming`.
 4. The UI must poll `state.incoming` with `root.after()` and call `router.route(message["type"], message["payload"])` on Tk's main thread. The router and handlers then put display events into `state.ui_events`.
 5. The UI must also poll `state.ui_events` with `root.after()` and update widgets on Tk's main thread.
 
-The agreed future setup order was PIN, server IP/port, display name, then a loading view until the user list is ready. The current adapter prompts for server IP/port before the PIN. A replacement UI can follow the agreed order by calling the same handlers in a different sequence; it must still connect before it can register the display name.
+The setup dialog follows the agreed PIN, server IP, server port, display name, and loading sequence.
 
 ## UI actions
 
@@ -20,7 +20,7 @@ Call these functions from a UI event handler. Inputs are regular strings or the 
 | --- | --- | --- |
 | `handlers.handle_server_ip(ip)` | Server IP text | Stores the address and queues a port prompt event. |
 | `handlers.handle_server_port(port)` | Port text | Converts the port to a number and starts the registered connection callback. |
-| `handlers.load_or_create_keys(pin)` | PIN text | Opens the encrypted key file or creates identity and storage keys, opens local MySQL, then queues a display-name prompt. |
+| `handlers.load_or_create_keys(pin, db_password)` | PIN and local MySQL password | Opens or creates keys, opens local MySQL, then queues `keys_ready`. |
 | `handlers.register_display_name(name)` | Public display name | Sends fingerprint, public identity key, and display name to the server. |
 | `handlers.initiate_chat(peer_id)` | Peer fingerprint | Sends a chat request to that identity. |
 | `handlers.respond_to_chat_request(peer_id, answer)` | Peer fingerprint and `yes` or `no` | Accepts or declines the incoming request. |
@@ -38,7 +38,12 @@ Read each event as a dictionary with `type` and `payload` keys. Event payloads c
 
 | Type | Payload | UI response |
 | --- | --- | --- |
-| `input_prompt` | `prompt`, `action`, optional `username` | Legacy adapter prompt. A new UI can instead call the matching handler directly. |
+| `connection_ready` | Empty object | Connection succeeded; load or create local keys and history. |
+| `keys_ready` | Empty object | Keys and database are ready; ask for a display name and register. |
+| `setup_error` | `message` | Show the setup error and let the user retry the PIN. |
+| `database_error` | `message` | Show the MySQL error and let the user retry the password. |
+| `connection_failed` | `message` | Show the connection error and return to server address entry. |
+| `chat_request` | `from`: peer fingerprint | Ask the user to accept or decline the incoming request. |
 | `registration_result` | `message`, `user_id` | Show registration success. |
 | `user_list` | `users`: list of `{user_id, display_name}` | Replace or update the peer list. Use `user_id` as the action target. |
 | `user_list_refresh` | Empty object | Refresh or re-render the current peer list. |
@@ -50,7 +55,7 @@ Read each event as a dictionary with `type` and `payload` keys. Event payloads c
 | `error` | `message` | Show an error or status dialog/banner. |
 | `connection_lost` | Empty object | Show disconnected state and disable chat actions. |
 
-Some existing event messages are also printed by the old adapter. A graphical UI should render them in widgets instead of relying on terminal output.
+Events are handled directly by the UI and rendered in widgets; there is no prompt-action compatibility event.
 
 ## Client state reference
 
@@ -92,5 +97,11 @@ The client and server exchange JSON objects with `type` and `payload`. The UI sh
 ## Important current limitations
 
 - MySQL must already be running locally. Configure `LAN_CHAT_DB_HOST`, `LAN_CHAT_DB_PORT`, `LAN_CHAT_DB_USER`, `LAN_CHAT_DB_PASSWORD`, and `LAN_CHAT_DB_NAME` before opening the UI.
-- Current setup prompts ask for IP and port before PIN. A new UI should use the requested PIN → server → display name → loading sequence.
-- The current client files are still under active integration. Check the action names and event payloads against source before building a separate GUI module; this document describes the intended UI boundary and current event shapes, not a stable external API.
+- The Sun Valley theme is optional at runtime if `sv-ttk` has not yet been installed; the UI falls back to normal ttk styling.
+- On Windows, `pywinstyles` optionally adds the Mica backdrop and matches the dark title bar to the Sun Valley theme. If it is unavailable or unsupported, the normal window style is used.
+- Chat messages are shown as scrollable bordered cards. Sent, received, history, and status cards use different simple colors for quick reading.
+- Contact rows use larger Fluent-style spacing and selection colors, while the message entry uses a padded dark bordered input container with an accent Send button.
+- The message input is drawn inside a rounded dark canvas container; the entry remains a normal Tkinter input for simple handler wiring.
+- The contacts Treeview keeps the default Sun Valley colors and selection style, with a fixed-width panel and larger rows for readable display names and fingerprints.
+- If key loading fails, the setup popup shows the error and lets the user retry the PIN without repeating the server connection steps.
+- The client files are still under active integration. Check the action names and event payloads against source before extending the GUI.

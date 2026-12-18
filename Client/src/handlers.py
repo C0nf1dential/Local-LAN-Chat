@@ -13,13 +13,8 @@ def set_connection_callback(callback):
     connection_callback = callback
 
 
-def prompt_for_server_info():
-    state.ui_events.put({"type": "input_prompt", "payload": {"prompt": "Enter server IP address: ", "action": "server_ip"}})
-
-
 def handle_server_ip(ip_address):
     state.server_ip = ip_address
-    state.ui_events.put({"type": "input_prompt", "payload": {"prompt": "Enter server port: ", "action": "server_port"}})
 
 
 def handle_server_port(port_str):
@@ -29,14 +24,13 @@ def handle_server_port(port_str):
             connection_callback(state.server_ip, port)
     except ValueError:
         show_error("Port must be a valid number")
-        handle_server_ip(state.server_ip)
 
 
 def connection_succeeded():
-    state.ui_events.put({"type": "input_prompt", "payload": {"prompt": "Enter key-file PIN: ", "action": "pin"}})
+    state.ui_events.put({"type": "connection_ready", "payload": {}})
 
 
-def load_or_create_keys(pin):
+def load_or_create_keys(pin, db_password):
     try:
         # load the saved identity or create it on the first run
         if crypto_store.keys_exist():
@@ -45,18 +39,20 @@ def load_or_create_keys(pin):
             state.identity_private_key, state.storage_key = crypto_store.create_keys(pin)
         state.identity_public_bytes = crypto_store.public_key_bytes(state.identity_private_key)
         state.user_id = crypto_store.fingerprint_from_public_bytes(state.identity_public_bytes)
-        state.database = history_db.open_database()
-        history_db.initialize_tables(state.database)
-        state.ui_events.put({"type": "input_prompt", "payload": {"prompt": "Enter public display name: ", "action": "display_name"}})
     except Exception as error:
-        show_error("Could not unlock or create local keys/database: " + str(error))
-        connection_succeeded()
+        state.ui_events.put({"type": "setup_error", "payload": {"message": str(error) or "Could not unlock the key file. Check your PIN."}})
+        return
+    try:
+        state.database = history_db.open_database(db_password)
+        history_db.initialize_tables(state.database)
+        state.ui_events.put({"type": "keys_ready", "payload": {}})
+    except Exception as error:
+        state.ui_events.put({"type": "database_error", "payload": {"message": str(error)}})
 
 
 def register_display_name(display_name):
     if not display_name or not display_name.strip():
         show_error("Display name cannot be empty")
-        state.ui_events.put({"type": "input_prompt", "payload": {"prompt": "Enter public display name: ", "action": "display_name"}})
         return
     state.display_name = display_name.strip()
     payload = {
@@ -105,10 +101,7 @@ def end_chat():
 
 def handle_chat_request(payload):
     from_user = payload.get("from")
-    contact = state.contacts.get(from_user, {})
-    display = contact.get("label", from_user)
-    prompt = "User '" + str(display) + "' wants to chat. Accept? (yes/no): "
-    state.ui_events.put({"type": "input_prompt", "payload": {"prompt": prompt, "action": "chat_response", "username": from_user}})
+    state.ui_events.put({"type": "chat_request", "payload": {"from": from_user}})
 
 
 def respond_to_chat_request(from_user, response):
@@ -230,7 +223,8 @@ def set_peer_nickname(peer_id, nickname):
 
 
 def load_peer_history(peer_id):
-    show_chat_history(peer_id)
+    rows = history_db.load_messages(state.database, state.storage_key, peer_id)
+    state.ui_events.put({"type": "history_loaded", "payload": {"peer_id": peer_id, "messages": rows}})
 
 
 def receive_chat_message(payload):
@@ -256,5 +250,4 @@ def show_error(message):
 
 
 def connection_failed(error_message):
-    show_error("Failed to connect to server: " + error_message)
-    prompt_for_server_info()
+    state.ui_events.put({"type": "connection_failed", "payload": {"message": error_message}})

@@ -5,12 +5,11 @@ import mysql.connector
 import crypto_store
 
 
-def open_database():
+def open_database(db_password):
     # read local mysql settings from the environment
     db_host = os.environ.get("LAN_CHAT_DB_HOST", "localhost")
     db_port = int(os.environ.get("LAN_CHAT_DB_PORT", "3306"))
     db_user = os.environ.get("LAN_CHAT_DB_USER", "root")
-    db_password = os.environ.get("LAN_CHAT_DB_PASSWORD", "")
     db_name = os.environ.get("LAN_CHAT_DB_NAME", "lan_chat")
     for character in db_name:
         if not character.isalnum() and character != "_":

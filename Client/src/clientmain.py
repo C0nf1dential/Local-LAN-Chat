@@ -110,7 +110,6 @@ def graceful_shutdown():
 
 def main():
     handlers.set_connection_callback(connect_async)
-    handlers.prompt_for_server_info()
     tui_inputs.start(graceful_shutdown)
 
 

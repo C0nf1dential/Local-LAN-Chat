@@ -4,3 +4,5 @@ PySide6_Essentials==6.10.1
 shiboken6==6.10.1
 cryptography
 mysql-connector-python
+sv-ttk
+pywinstyles

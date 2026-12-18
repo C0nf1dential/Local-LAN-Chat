@@ -2,10 +2,10 @@ import socket
 import threading
 import handle_client
 
-def start_server():
+def start_server(port=6969, host="0.0.0.0"):
     global server
-    HOST = "0.0.0.0" # listen on all interfaces
-    PORT = 6969
+    HOST = host
+    PORT = port
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.bind((HOST, PORT))
     server.listen()
@@ -18,4 +18,10 @@ def start_server():
         print(f"connected to {address}")
 
 if __name__ == "__main__":
-    start_server()
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=6969)
+    parser.add_argument("--host", default="0.0.0.0")
+    arguments = parser.parse_args()
+    start_server(arguments.port, arguments.host)
